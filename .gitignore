@@ -1,6 +1,8 @@
 # Checkpoints
 .checkpoint.json
 .judge_checkpoint.json
+.vera_checkpoint.json
+.mindful_checkpoint.json
 
 # Env variables
 .env
