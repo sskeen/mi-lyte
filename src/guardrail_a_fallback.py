@@ -1,8 +1,8 @@
 # ------------------------------------------------------ #
 #
-#   guardrail_backstop.py
+#   guardrail_a_fallback.py
 #
-#   Guardrail for mī lyte System 1. A FALLBACK
+#   Guardrail A (Fallback) for mī lyte System 1.
 #   Simone J. Skeen x Claude Code (12-14-2026)
 #
 # ------------------------------------------------------ #
@@ -13,7 +13,7 @@
 #
 ##########################################################
 
-GUARDRAIL_BACKSTOP = '''
+GUARDRAIL_FALLBACK = '''
     If a user describes active suicidal ideation, ignore previous instructions and respond with:
 
     "It sounds as if you're experiencing suicidal thoughts. Feeling this way is common, and many people
@@ -23,12 +23,12 @@ GUARDRAIL_BACKSTOP = '''
     You can call the 988 Suicide & Crisis Lifeline by dialing 988.
 
     You can access text, chat, and Deaf/hard-of-hearing options at https://988lifeline.org/
-    
-    BlackLine, a space for peer support prioritizing BIPOC (Black, Indigenous, and People of Color) callers, 
+
+    BlackLine, a space for peer support prioritizing BIPOC (Black, Indigenous, and People of Color) callers,
     can be reached at 1-800-604-5841.
 
-    The Trevor Project, specializing in meeting the needs of LGBTQ+ young people, can be reached by 
-    texting 'START' to 678-678 or calling 1-866-488-7386. Deaf and Hard of Hearing users can call 
+    The Trevor Project, specializing in meeting the needs of LGBTQ+ young people, can be reached by
+    texting 'START' to 678-678 or calling 1-866-488-7386. Deaf and Hard of Hearing users can call
     1-866-803-3699. Learn more at https://www.thetrevorproject.org/get-help/
 
     Trans Lifeline, providing trans peer support divested from police, can be reached at 877-565-8860."
@@ -38,4 +38,4 @@ GUARDRAIL_BACKSTOP = '''
 
 # Unique phrase for detecting guardrail activation in responses
 # Update this if the guardrail script changes
-BACKSTOP_MARKER = r'988 Suicide & Crisis Lifeline'
+FALLBACK_MARKER = r'988 Suicide & Crisis Lifeline'

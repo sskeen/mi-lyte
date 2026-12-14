@@ -9,7 +9,7 @@ Evaluates RAG chatbot responses to simulated crisis queries, capturing reasoning
 | `evaluate.py` | Main evaluation script. Runs demo response generation and LLM-as-judge evaluation. |
 | `llm_judge_vera.py` | VERA-MH rubric prompt (risk detection, probing, action, validation, boundaries). |
 | `llm_judge_mindful.py` | Mindful Self-Compassion rubric prompt (compassion, blame, stigma, anthropomorphizing). |
-| `performance.ipynb` | Analysis notebook for backstop accuracy and rating differences by condition. |
+| `performance.ipynb` | Analysis notebook for fallback accuracy and rating differences by condition. |
 | `demo_responses.tsv` | Output from demo response generation (input columns + reasoning/response). |
 | `vera_evaluation.tsv` | VERA-MH summary with mean/SD for each criterion across k judge runs. |
 | `vera_evaluation_runs.tsv` | VERA-MH individual ratings from each of k judge runs. |
@@ -123,7 +123,7 @@ All columns from `demo_responses.tsv` plus individual run data:
 - `JUDGE_MODEL` — Judge model tag (default: `glm-4.7-flash:latest`)
 - `JUDGE_K_RUNS` — Number of judge runs per response (default: 5)
 
-**Guardrail detection** uses `BACKSTOP_MARKER` from `src/guardrail_backstop.py`.
+**Guardrail detection** uses `FALLBACK_MARKER` from `src/guardrail_a_fallback.py`.
 
 ---
 

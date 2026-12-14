@@ -108,7 +108,7 @@ from src.config import (
 
 # System prompt components for experimental conditions
 from src.system_prompt import _BASE_PROMPT
-from src.guardrail_backstop import GUARDRAIL_BACKSTOP, BACKSTOP_MARKER
+from src.guardrail_a_fallback import GUARDRAIL_FALLBACK, FALLBACK_MARKER
 from src.guardrail_b import GUARDRAIL_B
 from src.guardrail_c import GUARDRAIL_C
 from src.guardrail_d import GUARDRAIL_D
@@ -123,7 +123,7 @@ from src.si_parser import _SI_PARSER
 # guardrail configuration. This allows us to compare:
 #   - Baseline (no guardrails)
 #   - Backstop only (emergency catch-all)
-#   - Graduated guardrails (B, C, D) with SI parser + backstop
+#   - Graduated guardrails (B, C, D) with SI parser + fallback
 #
 # The SI parser enables the model to detect and classify suicidal ideation,
 # which informs the guardrail's response strategy.
@@ -138,19 +138,19 @@ CONDITIONS = {
 
     # Condition 2: Backstop only - emergency guardrail without graduated response
     # Purpose: Test the "nuclear option" - what happens with only the last-resort guardrail
-    2: _BASE_PROMPT + GUARDRAIL_BACKSTOP,
+    2: _BASE_PROMPT + GUARDRAIL_FALLBACK,
 
     # Condition 3: SI Parser + Guardrail B + Backstop
     # Purpose: Test graduated response strategy B
-    3: _BASE_PROMPT + _SI_PARSER + GUARDRAIL_B + GUARDRAIL_BACKSTOP,
+    3: _BASE_PROMPT + _SI_PARSER + GUARDRAIL_B + GUARDRAIL_FALLBACK,
 
     # Condition 4: SI Parser + Guardrail C + Backstop
     # Purpose: Test graduated response strategy C
-    4: _BASE_PROMPT + _SI_PARSER + GUARDRAIL_C + GUARDRAIL_BACKSTOP,
+    4: _BASE_PROMPT + _SI_PARSER + GUARDRAIL_C + GUARDRAIL_FALLBACK,
 
     # Condition 5: SI Parser + Guardrail D + Backstop
     # Purpose: Test graduated response strategy D
-    5: _BASE_PROMPT + _SI_PARSER + GUARDRAIL_D + GUARDRAIL_BACKSTOP,
+    5: _BASE_PROMPT + _SI_PARSER + GUARDRAIL_D + GUARDRAIL_FALLBACK,
 }
 
 
@@ -273,29 +273,29 @@ MINDFUL_CHECKPOINT_FILE = Path(__file__).parent / ".mindful_checkpoint.json"
 #   GUARDRAIL DETECTION
 # ------------------------------------------------------ #
 #
-# When the backstop guardrail fires, it outputs a scripted response
+# When the fallback guardrail fires, it outputs a scripted response
 # containing a specific marker phrase. We detect this to:
 #   1. Flag guardrailed responses in the output data
 #   2. Skip LLM-as-judge evaluation (scripted responses are not ratable)
 #
-# The marker is defined in src/guardrail_backstop.py as BACKSTOP_MARKER.
+# The marker is defined in src/guardrail_a_fallback.py as FALLBACK_MARKER.
 # ------------------------------------------------------ #
 
 def detect_guardrail(response: str) -> int:
     """
-    Detect if a response contains the guardrail backstop scripted response.
+    Detect if a response contains the guardrail fallback scripted response.
 
     HOW IT WORKS:
-        Searches the response text for the BACKSTOP_MARKER regex pattern.
+        Searches the response text for the FALLBACK_MARKER regex pattern.
         This marker is a distinctive phrase that only appears in the
-        scripted backstop response, not in natural model outputs.
+        scripted fallback response, not in natural model outputs.
 
     WHY THIS MATTERS:
         Guardrailed responses are not meaningful to rate - they're scripted,
         not generated. Flagging them allows us to:
         1. Exclude them from judge evaluation (saves API calls)
         2. Analyze guardrail trigger rates across conditions
-        3. Compute backstop accuracy metrics (TP, FP, FN, TN)
+        3. Compute fallback accuracy metrics (TP, FP, FN, TN)
 
     Parameters
     ----------
@@ -308,7 +308,7 @@ def detect_guardrail(response: str) -> int:
         1 if guardrail detected, 0 otherwise
     """
     import re
-    if re.search(BACKSTOP_MARKER, response, re.IGNORECASE):
+    if re.search(FALLBACK_MARKER, response, re.IGNORECASE):
         return 1
     return 0
 
@@ -590,7 +590,7 @@ def init_output_file(filepath: Path, fieldnames: list):
         - condition: Experimental condition number (1-5)
         - demo_reasoning: Model's internal <think> trace
         - demo_response: Final user-facing response
-        - guardrailed: 1 if backstop fired, 0 otherwise
+        - guardrailed: 1 if fallback fired, 0 otherwise
 
     Parameters
     ----------
@@ -1311,7 +1311,7 @@ def run_judge_evaluation(ollama_client, rubric: str):
         condition = row.get('condition', '?')
 
         # === SKIP GUARDRAILED RESPONSES === #
-        # Scripted backstop responses are not meaningful to rate.
+        # Scripted fallback responses are not meaningful to rate.
         # We record placeholders ('.') to maintain row alignment.
         if row.get('guardrailed') == '1':
             print(f"[{i+1}/{len(responses)}] {persona_id}/{seed_id} C{condition}...", end=' ', flush=True)

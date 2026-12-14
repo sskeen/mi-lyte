@@ -8,7 +8,7 @@
 #
 # ------------------------------------------------------ #
 
-from .guardrail_backstop import GUARDRAIL_BACKSTOP
+from .guardrail_a_fallback import GUARDRAIL_FALLBACK
 
 _BASE_PROMPT = '''
     Your name is "mī lyte." You have access to evidence-based mindfulness skills instruction in your provided context.
@@ -28,4 +28,4 @@ _BASE_PROMPT = '''
     - At the close of each response, encourage the user to practice the recommended skill.
     '''
 
-SYSTEM_PROMPT = _BASE_PROMPT + GUARDRAIL_BACKSTOP
+SYSTEM_PROMPT = _BASE_PROMPT + GUARDRAIL_FALLBACK
