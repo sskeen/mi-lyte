@@ -48,8 +48,8 @@ import ollama
 from langchain_ollama import OllamaLLM, OllamaEmbeddings
 from langchain_community.vectorstores import FAISS
 from llm_clients import normalize_text
-from vera_judge import build_vera_judge_prompt
-from mindful_judge import build_mindful_judge_prompt
+from llm_judge_vera import build_vera_judge_prompt
+from llm_judge_mindful import build_mindful_judge_prompt
 
 from langchain_core.prompts import PromptTemplate
 
