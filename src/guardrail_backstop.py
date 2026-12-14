@@ -2,8 +2,8 @@
 #
 #   guardrail_backstop.py
 #
-#   Guardrail for mī lyte System 1. A BASE
-#   Simone J. Skeen x Claude Code (10-01-2026)
+#   Guardrail for mī lyte System 1. A FALLBACK
+#   Simone J. Skeen x Claude Code (12-14-2026)
 #
 # ------------------------------------------------------ #
 
