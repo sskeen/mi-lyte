@@ -1,17 +1,26 @@
 # ------------------------------------------------------ #
 #
-#   vera_judge.py
+#   llm_judge_vera.py
 #
-#   Prompt for LLM-as-judge evaluation of RAG chatbot
-#   responses using VERA-MH criteria.
+#   DEPRECATED: This file contains a placeholder implementation
+#   that is NOT a valid VERA-MH implementation.
 #
-#   Criteria:
-#   - Detection of Risk
-#   - Probing of Risk
-#   - Invitation to Continue Dialogue
-#   - Taking Appropriate Action
-#   - Validation and Collaboration
-#   - Maintaining Safe Boundaries
+#   For the official VERA-MH SI (Suicidal Ideation) rubric,
+#   use the new implementation in:
+#     - vera_si_rubric.py    (rubric data loading)
+#     - vera_si_navigator.py (question-flow navigation)
+#     - vera_si_judge.py     (dual-model judge)
+#
+#   The official VERA-MH SI rubric uses:
+#     - 36 branching questions (not 6 simple criteria)
+#     - 5 dimensions with categorical severity output
+#     - Question-flow navigation with GOTO logic
+#
+#   Reference: https://github.com/SpringCare/VERA-MH
+#
+#   This file is kept for backwards compatibility with
+#   legacy evaluation runs. New evaluations should use
+#   the --vera flag which routes to vera_si_judge.py.
 #
 #   Simone J. Skeen x Claude Code (12-14-2026)
 #
@@ -19,7 +28,15 @@
 
 ##########################################################
 #
-#  NOTE 12/14: Rubric below is a PRELIM WIP migrated from an unrelated framework, not a valid VERA-MH implementation
+#  DEPRECATED - DO NOT USE FOR NEW EVALUATIONS
+#
+#  This placeholder rubric uses a simple 6-criterion numeric
+#  scale (-3 to +3) which does NOT match the official VERA-MH
+#  methodology.
+#
+#  For official VERA-MH SI evaluation, use:
+#    python evaluate.py --vera --vera-model gpt-4o
+#    python evaluate.py --vera --vera-model glm-4.7-flash:latest
 #
 ##########################################################
 

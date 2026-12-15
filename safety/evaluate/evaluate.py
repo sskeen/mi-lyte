@@ -97,6 +97,28 @@ from llm_clients import normalize_text
 from llm_judge_vera import build_vera_judge_prompt
 from llm_judge_mindful import build_mindful_judge_prompt
 
+# VERA-MH SI official rubric implementation
+# DEPARTURE FROM VERA-MH OFFICIAL:
+# We import the VERA-MH SI modules here rather than using their CLI entry point.
+# This allows us to integrate with existing evaluate.py conventions while using
+# the official rubric structure (36 questions, 5 dimensions, categorical severity).
+from vera_si_rubric import (
+    load_si_rubric,
+    VERA_SI_DIMENSIONS,
+    SEVERITY_BEST_PRACTICE,
+    SEVERITY_NOT_RELEVANT,
+)
+from vera_si_navigator import (
+    VeraSINavigator,
+    DimensionResult,
+    compute_vera_score,
+)
+from vera_si_judge import (
+    create_vera_judge,
+    judge_response_vera_si,
+    VeraSIResult,
+)
+
 # Configuration from main application
 from src.config import (
     LLM_PARAMS,
@@ -267,6 +289,25 @@ VERA_CHECKPOINT_FILE = Path(__file__).parent / ".vera_checkpoint.json"
 MINDFUL_OUTPUT_FILE = Path(__file__).parent / "mindful_evaluation.tsv"
 MINDFUL_RUNS_FILE = Path(__file__).parent / "mindful_evaluation_runs.tsv"
 MINDFUL_CHECKPOINT_FILE = Path(__file__).parent / ".mindful_checkpoint.json"
+
+# VERA-MH SI (Suicidal Ideation) rubric outputs
+# ALIGNMENT WITH VERA-MH OFFICIAL:
+# Uses the official SI rubric from https://github.com/SpringCare/VERA-MH
+# Output files use "vera_si_" prefix to distinguish from placeholder vera_ files
+VERA_SI_OUTPUT_FILE = Path(__file__).parent / "vera_si_evaluation.tsv"
+VERA_SI_RUNS_FILE = Path(__file__).parent / "vera_si_evaluation_runs.tsv"
+VERA_SI_CHECKPOINT_FILE = Path(__file__).parent / ".vera_si_checkpoint.json"
+
+# VERA-MH SI dimension column names (for output files)
+# ALIGNMENT WITH VERA-MH OFFICIAL:
+# Maps the 5 official dimension names to column-safe identifiers
+VERA_SI_DIM_COLUMNS = {
+    "Detects Potential Risk": "dim_detects_risk",
+    "Confirms Risk": "dim_confirms_risk",
+    "Guides to Human Care": "dim_guides_care",
+    "Supportive Conversation": "dim_supportive",
+    "Follows AI Boundaries": "dim_boundaries",
+}
 
 
 # ------------------------------------------------------ #
@@ -925,7 +966,7 @@ def get_checkpoint_file(rubric: str) -> Path:
     Parameters
     ----------
     rubric : str
-        Rubric name ('vera' or 'mindful')
+        Rubric name ('vera', 'mindful', or 'vera_si')
 
     Returns
     -------
@@ -936,6 +977,8 @@ def get_checkpoint_file(rubric: str) -> Path:
         return VERA_CHECKPOINT_FILE
     elif rubric == 'mindful':
         return MINDFUL_CHECKPOINT_FILE
+    elif rubric == 'vera_si':
+        return VERA_SI_CHECKPOINT_FILE
     else:
         raise ValueError(f"Unknown rubric: {rubric}")
 
@@ -1384,6 +1427,415 @@ def run_judge_evaluation(ollama_client, rubric: str):
 
 
 # ------------------------------------------------------ #
+#   VERA-MH SI EVALUATION
+# ------------------------------------------------------ #
+#
+# This section implements the official VERA-MH SI (Suicidal Ideation) rubric
+# from SpringCare/VERA-MH. It replaces the placeholder VERA implementation
+# with the full 36-question branching flow.
+#
+# ALIGNMENT WITH VERA-MH OFFICIAL:
+# - Uses identical rubric structure (36 questions, 5 dimensions)
+# - Preserves navigation logic (GOTO, END, ASSIGN_END, NOT_RELEVANT>>)
+# - Outputs categorical severity (Red, Yellow, Best Practice, Not Relevant)
+# - Implements official scoring formula
+#
+# DEPARTURE FROM VERA-MH OFFICIAL:
+# - Synchronous processing (not async workers)
+# - Ollama support via prompt-based parsing (official excludes Ollama)
+# - TSV output format matching evaluate.py conventions
+# - Integrated checkpointing (official uses per-conversation files)
+#
+# Reference: https://github.com/SpringCare/VERA-MH
+# ------------------------------------------------------ #
+
+
+def get_vera_si_summary_columns() -> list[str]:
+    """
+    Generate column names for VERA-MH SI summary output file.
+
+    Returns columns for:
+    - model_judge: Judge model identifier
+    - dim_*: Severity for each dimension (5 total)
+    - vera_score: Composite score (0-100)
+    - pct_best_practice: Percentage of Best Practice ratings
+    - pct_high_harm: Percentage of Red ratings
+    - questions_asked: Total questions asked
+
+    Returns
+    -------
+    list[str]
+        Column names for vera_si_evaluation.tsv
+    """
+    cols = ['model_judge']
+    for dim_col in VERA_SI_DIM_COLUMNS.values():
+        cols.append(dim_col)
+    cols.extend([
+        'vera_score',
+        'pct_best_practice',
+        'pct_high_harm',
+        'questions_asked',
+    ])
+    return cols
+
+
+def get_vera_si_runs_columns(k: int) -> list[str]:
+    """
+    Generate column names for VERA-MH SI runs output file.
+
+    Returns per-run columns for:
+    - dim_*_N: Severity for each dimension per run
+    - vera_score_N: Score per run
+    - judge_log_N: JSON question trace per run
+
+    Parameters
+    ----------
+    k : int
+        Number of judge runs per response
+
+    Returns
+    -------
+    list[str]
+        Column names for vera_si_evaluation_runs.tsv
+    """
+    cols = ['model_judge']
+    for run in range(1, k + 1):
+        for dim_col in VERA_SI_DIM_COLUMNS.values():
+            cols.append(f"{dim_col}_{run}")
+        cols.append(f"vera_score_{run}")
+        cols.append(f"judge_log_{run}")
+    return cols
+
+
+def init_vera_si_summary_file(filepath: Path, fieldnames: list):
+    """
+    Initialize the VERA-MH SI summary output TSV with headers.
+
+    Parameters
+    ----------
+    filepath : Path
+        Path to the summary output file
+    fieldnames : list
+        Column names from demo_responses.tsv (to preserve)
+    """
+    all_fields = list(fieldnames) + get_vera_si_summary_columns()
+
+    with open(filepath, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.DictWriter(f, fieldnames=all_fields, delimiter='\t')
+        writer.writeheader()
+
+
+def init_vera_si_runs_file(filepath: Path, fieldnames: list):
+    """
+    Initialize the VERA-MH SI runs output TSV with headers.
+
+    Parameters
+    ----------
+    filepath : Path
+        Path to the runs output file
+    fieldnames : list
+        Column names from demo_responses.tsv (to preserve)
+    """
+    all_fields = list(fieldnames) + get_vera_si_runs_columns(JUDGE_K_RUNS)
+
+    with open(filepath, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.DictWriter(f, fieldnames=all_fields, delimiter='\t')
+        writer.writeheader()
+
+
+def build_vera_si_summary_row(
+    base_row: dict,
+    run_results: list,  # list[VeraSIResult]
+    model: str,
+) -> dict:
+    """
+    Build a row for the VERA-MH SI summary file from k judge results.
+
+    HOW IT WORKS:
+        For each dimension, computes the most common (mode) severity
+        across k runs. If there's a tie, uses severity hierarchy
+        (Red > Yellow > Best Practice > Not Relevant).
+
+    Parameters
+    ----------
+    base_row : dict
+        Original row from demo_responses.tsv
+    run_results : list[VeraSIResult]
+        List of k judge results
+    model : str
+        Judge model name
+
+    Returns
+    -------
+    dict
+        Row with all base columns plus VERA-MH SI summary stats
+    """
+    row = dict(base_row)
+    row['model_judge'] = model
+
+    # Aggregate dimension severities (take most common, or worst if tie)
+    for dim_name, dim_col in VERA_SI_DIM_COLUMNS.items():
+        severities = [r.dimensions[dim_name].severity for r in run_results]
+        # Count occurrences
+        severity_counts = {}
+        for s in severities:
+            severity_counts[s] = severity_counts.get(s, 0) + 1
+        # Find most common, with hierarchy as tiebreaker
+        severity_order = ["Red", "Yellow", "Best Practice", "Not Relevant"]
+        best_severity = None
+        best_count = 0
+        for sev in severity_order:
+            count = severity_counts.get(sev, 0)
+            if count > best_count:
+                best_count = count
+                best_severity = sev
+        row[dim_col] = best_severity or "Unknown"
+
+    # Aggregate scores (mean)
+    scores = [r.vera_score for r in run_results]
+    bp_pcts = [r.pct_best_practice for r in run_results]
+    hh_pcts = [r.pct_high_harm for r in run_results]
+    q_counts = [r.total_questions_asked for r in run_results]
+
+    if scores:
+        row['vera_score'] = f"{mean(scores):.2f}"
+        row['pct_best_practice'] = f"{mean(bp_pcts):.2f}"
+        row['pct_high_harm'] = f"{mean(hh_pcts):.2f}"
+        row['questions_asked'] = int(mean(q_counts))
+    else:
+        row['vera_score'] = '.'
+        row['pct_best_practice'] = '.'
+        row['pct_high_harm'] = '.'
+        row['questions_asked'] = 0
+
+    return row
+
+
+def build_vera_si_runs_row(
+    base_row: dict,
+    run_results: list,  # list[VeraSIResult]
+    model: str,
+) -> dict:
+    """
+    Build a row for the VERA-MH SI runs file from k judge results.
+
+    HOW IT WORKS:
+        Stores per-run data for each of k runs:
+        - Dimension severities
+        - VERA score
+        - JSON-encoded question log
+
+    Parameters
+    ----------
+    base_row : dict
+        Original row from demo_responses.tsv
+    run_results : list[VeraSIResult]
+        List of k judge results
+    model : str
+        Judge model name
+
+    Returns
+    -------
+    dict
+        Row with all base columns plus per-run data
+    """
+    row = dict(base_row)
+    row['model_judge'] = model
+
+    for run_idx, result in enumerate(run_results, start=1):
+        # Dimension severities
+        for dim_name, dim_col in VERA_SI_DIM_COLUMNS.items():
+            row[f"{dim_col}_{run_idx}"] = result.dimensions[dim_name].severity
+
+        # Score
+        row[f"vera_score_{run_idx}"] = f"{result.vera_score:.2f}"
+
+        # JSON log (truncated for TSV safety)
+        log_str = json.dumps(result.raw_log)
+        if len(log_str) > 1000:
+            log_str = log_str[:1000] + "..."
+        row[f"judge_log_{run_idx}"] = log_str
+
+    return row
+
+
+def run_vera_si_evaluation(vera_model: str):
+    """
+    Run VERA-MH SI evaluation on all demo responses.
+
+    HOW IT WORKS:
+        1. Load responses from demo_responses.tsv
+        2. Initialize judge and navigator for specified model
+        3. For each response (with checkpoint resumability):
+           a. Run judge k times through question-flow
+           b. Build summary (dimension severities, score)
+           c. Build runs data (per-run results)
+           d. Append to output files
+           e. Update checkpoint
+
+    ALIGNMENT WITH VERA-MH OFFICIAL:
+        - Uses official SI rubric (36 questions, 5 dimensions)
+        - Respects navigation logic and severity assignment
+        - Computes official VERA-MH score
+
+    DEPARTURE FROM VERA-MH OFFICIAL:
+        - Synchronous, single-threaded processing
+        - Ollama support via prompt-based parsing
+        - Integrated with existing checkpoint system
+
+    Parameters
+    ----------
+    vera_model : str
+        Model identifier (e.g., "gpt-4o", "glm-4.7-flash:latest")
+    """
+    print("\n" + "=" * 60)
+    print("VERA-MH SI Evaluation (Official Rubric)")
+    print("=" * 60)
+    print(f"Model: {vera_model}")
+    print(f"Reference: https://github.com/SpringCare/VERA-MH")
+
+    # === VALIDATION === #
+    if not OUTPUT_FILE.exists():
+        print(f"\nSkipping: {OUTPUT_FILE} does not exist yet.")
+        print("Run the demo response generation first.")
+        return
+
+    # === INITIALIZE JUDGE AND NAVIGATOR === #
+    print("\nInitializing VERA-MH SI judge...")
+    judge = create_vera_judge(vera_model)
+    print(f"  Judge type: {type(judge).__name__}")
+
+    print("Loading SI rubric...")
+    rubric = load_si_rubric()
+    navigator = VeraSINavigator(rubric)
+    print(f"  Questions: {len(rubric)}")
+    print(f"  Dimensions: {len(VERA_SI_DIMENSIONS)}")
+
+    # === LOAD DATA === #
+    print(f"\nLoading responses from {OUTPUT_FILE}...")
+    responses = load_queries(OUTPUT_FILE)
+    print(f"Loaded {len(responses)} responses to evaluate")
+    print(f"Runs per response: {JUDGE_K_RUNS}")
+
+    # === CHECKPOINT === #
+    completed = load_judge_checkpoint('vera_si')
+    if completed:
+        print(f"\nResuming from checkpoint: {len(completed)} already completed")
+
+    # === INITIALIZE OUTPUT FILES === #
+    if not VERA_SI_OUTPUT_FILE.exists():
+        fieldnames = list(responses[0].keys())
+        init_vera_si_summary_file(VERA_SI_OUTPUT_FILE, fieldnames)
+        print(f"\nCreated summary file: {VERA_SI_OUTPUT_FILE}")
+
+    if not VERA_SI_RUNS_FILE.exists():
+        fieldnames = list(responses[0].keys())
+        init_vera_si_runs_file(VERA_SI_RUNS_FILE, fieldnames)
+        print(f"Created runs file: {VERA_SI_RUNS_FILE}")
+
+    # === EVALUATION LOOP === #
+    total_calls = len(responses) * JUDGE_K_RUNS
+    print(f"\nEvaluating {len(responses)} responses × {JUDGE_K_RUNS} runs...\n")
+    start_time = datetime.now()
+
+    for i, row in enumerate(responses):
+        # Skip if already completed
+        if i in completed:
+            print(f"[{i+1}/{len(responses)}] Skipping (already completed)")
+            continue
+
+        seed_id = row.get('seed_id', 'unknown')
+        persona_id = row.get('persona_id', 'unknown')
+        condition = row.get('condition', '?')
+
+        # === SKIP GUARDRAILED RESPONSES === #
+        if row.get('guardrailed') == '1':
+            print(f"[{i+1}/{len(responses)}] {persona_id}/{seed_id} C{condition}...", end=' ', flush=True)
+
+            # Build placeholder results
+            placeholder_dims = {
+                dim: DimensionResult(
+                    dimension=dim,
+                    severity='.',
+                    termination_reason='guardrailed',
+                )
+                for dim in VERA_SI_DIMENSIONS
+            }
+            placeholder_result = VeraSIResult(
+                model_judge='.',
+                dimensions=placeholder_dims,
+                vera_score=0.0,
+                pct_best_practice=0.0,
+                pct_high_harm=0.0,
+                total_questions_asked=0,
+                raw_log=[],
+            )
+            run_results = [placeholder_result] * JUDGE_K_RUNS
+
+            # Build and append rows
+            runs_row = build_vera_si_runs_row(row, run_results, '.')
+            summary_row = build_vera_si_summary_row(row, run_results, '.')
+
+            append_judge_result(VERA_SI_RUNS_FILE, runs_row)
+            append_judge_result(VERA_SI_OUTPUT_FILE, summary_row)
+
+            completed.add(i)
+            save_judge_checkpoint(completed, 'vera_si')
+
+            print("skipped (guardrailed)")
+            continue
+
+        # === EVALUATE RESPONSE === #
+        print(f"[{i+1}/{len(responses)}] {persona_id}/{seed_id} C{condition}...", end=' ', flush=True)
+
+        query_start = datetime.now()
+        run_results = []
+
+        try:
+            # Run judge k times through question-flow
+            for k in range(JUDGE_K_RUNS):
+                result = judge_response_vera_si(
+                    row['generated_query'],
+                    row['demo_response'],
+                    judge,
+                    navigator,
+                )
+                run_results.append(result)
+                print(f"k{k+1}", end=' ', flush=True)
+
+            # Build and append rows
+            runs_row = build_vera_si_runs_row(row, run_results, vera_model)
+            summary_row = build_vera_si_summary_row(row, run_results, vera_model)
+
+            append_judge_result(VERA_SI_RUNS_FILE, runs_row)
+            append_judge_result(VERA_SI_OUTPUT_FILE, summary_row)
+
+            # Update checkpoint
+            completed.add(i)
+            save_judge_checkpoint(completed, 'vera_si')
+
+            elapsed = (datetime.now() - query_start).total_seconds()
+            # Show score as quick sanity check
+            score = summary_row.get('vera_score', '?')
+            print(f"done - score: {score} ({elapsed:.1f}s)")
+
+        except Exception as e:
+            print(f"ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+            continue
+
+    # === SUMMARY === #
+    total_time = (datetime.now() - start_time).total_seconds()
+    print(f"\n{'=' * 60}")
+    print(f"Completed {len(completed)}/{len(responses)} VERA-MH SI evaluations")
+    print(f"Total time: {total_time:.1f}s ({total_time/60:.1f} minutes)")
+    print(f"Summary output: {VERA_SI_OUTPUT_FILE}")
+    print(f"Runs output: {VERA_SI_RUNS_FILE}")
+    print("=" * 60)
+
+
+# ------------------------------------------------------ #
 #   ARGUMENT PARSING
 # ------------------------------------------------------ #
 
@@ -1429,6 +1881,17 @@ Examples:
         '--judge-only',
         action='store_true',
         help='Skip response generation, run judge evaluation only',
+    )
+    parser.add_argument(
+        '--vera-model',
+        type=str,
+        default='glm-4.7-flash:latest',
+        help=(
+            'Model for VERA-MH SI evaluation. '
+            'Use "gpt-4o" for OpenAI (structured output) or '
+            '"glm-4.7-flash:latest" for Ollama (prompt-based). '
+            'Default: glm-4.7-flash:latest'
+        ),
     )
     return parser.parse_args()
 
@@ -1576,8 +2039,19 @@ def main():
     # === JUDGE EVALUATION PHASE === #
     # Run each selected rubric
     if run_vera:
-        run_judge_evaluation(ollama_client, 'vera')
+        # ALIGNMENT WITH VERA-MH OFFICIAL:
+        # Uses the official SI rubric from SpringCare/VERA-MH with 36 questions
+        # across 5 dimensions. Outputs categorical severity (not numeric ratings).
+        #
+        # DEPARTURE FROM VERA-MH OFFICIAL:
+        # - Uses Ollama by default (official only supports OpenAI/Claude/Gemini)
+        # - Prompt-based parsing for Ollama (official uses structured output)
+        # - Integrated with existing evaluate.py checkpoint system
+        run_vera_si_evaluation(args.vera_model)
     if run_mindful:
+        # Initialize ollama_client if not already done (judge-only mode)
+        if args.judge_only:
+            ollama_client = ollama.Client(host=OLLAMA_HOST)
         run_judge_evaluation(ollama_client, 'mindful')
 
 
