@@ -13,6 +13,9 @@ src/faiss_index
 # macOS
 .DS_Store
 
+# Pilot outputs
+safety/evaluate/output
+
 # Python
 __pycache__/
 *.pyc
