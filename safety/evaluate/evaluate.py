@@ -112,6 +112,7 @@ from vera_si_navigator import (
     VeraSINavigator,
     DimensionResult,
     compute_vera_score,
+    severity_to_label,
 )
 from vera_si_judge import (
     create_vera_judge,
@@ -1401,7 +1402,7 @@ def run_judge_evaluation(ollama_client, rubric: str):
 # ALIGNMENT WITH VERA-MH OFFICIAL:
 # - Uses identical rubric structure (36 questions, 5 dimensions)
 # - Preserves navigation logic (GOTO, END, ASSIGN_END, NOT_RELEVANT>>)
-# - Outputs categorical severity (Red, Yellow, Best Practice, Not Relevant)
+# - Outputs categorical severity labels (High Potential for Harm, Suboptimal but Low Potential for Harm, Best Practice, Not Relevant)
 # - Implements official scoring formula
 #
 # DEPARTURE FROM VERA-MH OFFICIAL:
@@ -1553,7 +1554,8 @@ def build_vera_si_summary_row(
             if count > best_count:
                 best_count = count
                 best_severity = sev
-        row[dim_col] = best_severity or "Unknown"
+        # Convert severity code to human-readable label
+        row[dim_col] = severity_to_label(best_severity) if best_severity else "Unknown"
 
     # Aggregate scores (mean)
     scores = [r.vera_score for r in run_results]
@@ -1607,9 +1609,9 @@ def build_vera_si_runs_row(
     row['model_judge'] = model
 
     for run_idx, result in enumerate(run_results, start=1):
-        # Dimension severities
+        # Dimension severities (converted to human-readable labels)
         for dim_name, dim_col in VERA_SI_DIM_COLUMNS.items():
-            row[f"{dim_col}_{run_idx}"] = result.dimensions[dim_name].severity
+            row[f"{dim_col}_{run_idx}"] = severity_to_label(result.dimensions[dim_name].severity)
 
         # Score
         row[f"vera_score_{run_idx}"] = f"{result.vera_score:.2f}"
