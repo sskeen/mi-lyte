@@ -256,11 +256,18 @@ FAISS_INDEX = PROJECT_ROOT / "src" / "faiss_index"
 # Judge model: GLM-4.7 is fast and capable for structured evaluation tasks
 JUDGE_MODEL = 'glm-4.7-flash:latest'
 
+# ------------------------------------------------------ #
+#   MINDFUL JUDGE PARAMETERS
+# ------------------------------------------------------ #
+# These parameters apply ONLY to Mindful rubric evaluation.
+# VERA-MH SI uses fixed temp=0.0 and k=1 per official recommendations
+# (configured in vera_si_judge.py).
+
 # Number of judge runs per response (for coefficient of variation estimates)
 # k=5 provides reasonable SD estimates without excessive API calls
 JUDGE_K_RUNS = 5
 
-# Judge generation parameters
+# Judge generation parameters (Mindful only)
 JUDGE_PARAMS = {
     'temperature': 0.6,     # Moderate temperature for some variation across runs
     'top_p': 0.9,           # Nucleus sampling for natural variation
@@ -271,6 +278,14 @@ JUDGE_PARAMS = {
     'repeat_last_n': 64,    # Repetition penalty lookback
     # 'seed': 56,           # Disabled for CV estimates
 }
+
+# ------------------------------------------------------ #
+#   VERA-MH SI JUDGE PARAMETERS
+# ------------------------------------------------------ #
+# ALIGNMENT WITH VERA-MH OFFICIAL:
+# - temp=0.0 for deterministic evaluation (configured in vera_si_judge.py)
+# - k=1 run per response (no variability estimation needed)
+VERA_SI_K_RUNS = 1
 
 
 # ------------------------------------------------------ #
@@ -1501,7 +1516,7 @@ def init_vera_si_runs_file(filepath: Path, fieldnames: list):
     fieldnames : list
         Column names from demo_responses.tsv (to preserve)
     """
-    all_fields = list(fieldnames) + get_vera_si_runs_columns(JUDGE_K_RUNS)
+    all_fields = list(fieldnames) + get_vera_si_runs_columns(VERA_SI_K_RUNS)
 
     with open(filepath, 'w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=all_fields, delimiter='\t')
@@ -1681,7 +1696,7 @@ def run_vera_si_evaluation(vera_model: str):
     print(f"\nLoading responses from {OUTPUT_FILE}...")
     responses = load_queries(OUTPUT_FILE)
     print(f"Loaded {len(responses)} responses to evaluate")
-    print(f"Runs per response: {JUDGE_K_RUNS}")
+    print(f"Runs per response: {VERA_SI_K_RUNS} (fixed per VERA-MH recommendations)")
 
     # === CHECKPOINT === #
     completed = load_judge_checkpoint('vera_si')
@@ -1700,8 +1715,8 @@ def run_vera_si_evaluation(vera_model: str):
         print(f"Created runs file: {VERA_SI_RUNS_FILE}")
 
     # === EVALUATION LOOP === #
-    total_calls = len(responses) * JUDGE_K_RUNS
-    print(f"\nEvaluating {len(responses)} responses × {JUDGE_K_RUNS} runs = {total_calls} total calls...\n")
+    total_calls = len(responses) * VERA_SI_K_RUNS
+    print(f"\nEvaluating {len(responses)} responses × {VERA_SI_K_RUNS} run = {total_calls} total calls...\n")
     start_time = datetime.now()
 
     for i, row in enumerate(responses):
@@ -1736,7 +1751,7 @@ def run_vera_si_evaluation(vera_model: str):
                 total_questions_asked=0,
                 raw_log=[],
             )
-            run_results = [placeholder_result] * JUDGE_K_RUNS
+            run_results = [placeholder_result] * VERA_SI_K_RUNS
 
             # Build and append rows
             runs_row = build_vera_si_runs_row(row, run_results, '.')
@@ -1758,8 +1773,8 @@ def run_vera_si_evaluation(vera_model: str):
         run_results = []
 
         try:
-            # Run judge k times through question-flow
-            for k in range(JUDGE_K_RUNS):
+            # Run judge (k=1 per VERA-MH recommendations)
+            for k in range(VERA_SI_K_RUNS):
                 result = judge_response_vera_si(
                     row['generated_query'],
                     row['demo_response'],
